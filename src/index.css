@@ -244,6 +244,45 @@ button:disabled {
   flex: 1;
 }
 
+.relay-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  color: var(--text-muted);
+  cursor: pointer;
+  align-self: flex-start;
+  user-select: none;
+}
+
+.relay-toggle input[type='checkbox'] {
+  width: 15px;
+  height: 15px;
+  accent-color: var(--gold);
+  cursor: pointer;
+  margin: 0;
+}
+
+.diag-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  color: #e6cfa0;
+  background: rgba(226, 180, 90, 0.08);
+  border: 1px solid rgba(226, 180, 90, 0.22);
+  border-radius: 8px;
+  padding: 6px 10px;
+}
+
+.diag-ice {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 10px;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
 .btn {
   border-radius: 10px;
   font-weight: 700;

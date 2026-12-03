@@ -1,10 +1,14 @@
 import React from 'react';
+import type { GuestDiagnostic } from '../net/p2p.ts';
 
 interface HomeScreenProps {
   name: string;
   onNameChange: (val: string) => void;
   roomCodeInput: string;
   onRoomCodeChange: (val: string) => void;
+  forceRelay: boolean;
+  onForceRelayChange: (val: boolean) => void;
+  guestDiag: GuestDiagnostic | null;
   busyText: string | null;
   errorText: string | null;
   canRetry: boolean;
@@ -18,6 +22,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   onNameChange,
   roomCodeInput,
   onRoomCodeChange,
+  forceRelay,
+  onForceRelayChange,
+  guestDiag,
   busyText,
   errorText,
   canRetry,
@@ -92,6 +99,24 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             {busyText === 'JOINING' ? '连接中…' : '加入房间'}
           </button>
         </div>
+
+        <label className="relay-toggle" htmlFor="force-relay-checkbox">
+          <input
+            id="force-relay-checkbox"
+            type="checkbox"
+            checked={forceRelay}
+            disabled={isBusy}
+            onChange={(e) => onForceRelayChange(e.target.checked)}
+          />
+          <span>网络受限时强制走中继（Relay）</span>
+        </label>
+
+        {(busyText === 'JOINING' || errorText) && guestDiag && (
+          <div className="diag-line" data-testid="guest-diag">
+            <span>{guestDiag.stage}</span>
+            <span className="diag-ice">ICE: {guestDiag.iceState}</span>
+          </div>
+        )}
 
         {errorText && (
           <div className="alert-banner" role="alert">

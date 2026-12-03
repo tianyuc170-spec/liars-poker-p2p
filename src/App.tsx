@@ -19,6 +19,7 @@ import {
   GuestSession,
   HostSession,
   type GuestConnectionStatus,
+  type GuestDiagnostic,
 } from './net/p2p.ts';
 
 type Role = 'none' | 'host' | 'guest';
@@ -40,6 +41,8 @@ export const App: React.FC = () => {
   const [busyText, setBusyText] = useState<'CREATING' | 'JOINING' | null>(null);
   const [guestStatus, setGuestStatus] =
     useState<GuestConnectionStatus>('CONNECTING');
+  const [guestDiag, setGuestDiag] = useState<GuestDiagnostic | null>(null);
+  const [forceRelay, setForceRelay] = useState<boolean>(false);
   const [errorText, setErrorText] = useState<string | null>(null);
   const [canRetry, setCanRetry] = useState(false);
   const [muted, setMuted] = useState<boolean>(() => soundManager.isMuted());
@@ -118,60 +121,78 @@ export const App: React.FC = () => {
     clearGuestSessionRoom(playerId);
     setErrorText(null);
     setCanRetry(false);
+    setGuestDiag(null);
     setBusyText('CREATING');
     setRole('host');
 
-    hostRef.current = new HostSession(playerId, name, {
-      onReady: (roomCode, initialView) => {
-        setBusyText(null);
-        setView(initialView);
-        syncRoomQueryParam(roomCode);
-      },
-      onView: (nextView) => {
-        setView(nextView);
-      },
-      onError: (msg) => {
-        setBusyText(null);
-        setRole('none');
-        setErrorText(msg);
-      },
-    });
-  };
-
-  const connectAsGuest = useCallback(
-    (code: string, displayName: string) => {
-      teardownSessions();
-      setErrorText(null);
-      setCanRetry(false);
-      setBusyText('JOINING');
-      setRole('guest');
-      setRoomCodeInput(code);
-
-      guestRef.current = new GuestSession(code, playerId, displayName, {
-        onStatus: (status) => {
-          setGuestStatus(status);
-          if (status === 'CONNECTED') {
-            setBusyText(null);
-            setErrorText(null);
-            setCanRetry(false);
-            saveGuestSessionRoom(playerId, code);
-            syncRoomQueryParam(code);
-          }
+    hostRef.current = new HostSession(
+      playerId,
+      name,
+      {
+        onReady: (roomCode, initialView) => {
+          setBusyText(null);
+          setView(initialView);
+          syncRoomQueryParam(roomCode);
         },
         onView: (nextView) => {
           setView(nextView);
         },
-        onError: (msg, fatal) => {
+        onError: (msg) => {
           setBusyText(null);
+          setRole('none');
           setErrorText(msg);
-          setCanRetry(!fatal);
-          if (fatal) {
-            clearGuestSessionRoom(playerId);
-          }
         },
-      });
+      },
+      forceRelay,
+    );
+  };
+
+  const connectAsGuest = useCallback(
+    (code: string, displayName: string, relayOverride?: boolean) => {
+      const useRelay =
+        typeof relayOverride === 'boolean' ? relayOverride : forceRelay;
+      teardownSessions();
+      setErrorText(null);
+      setCanRetry(false);
+      setGuestDiag({ stage: '正在连接信令服务器…', iceState: 'new' });
+      setBusyText('JOINING');
+      setRole('guest');
+      setRoomCodeInput(code);
+
+      guestRef.current = new GuestSession(
+        code,
+        playerId,
+        displayName,
+        {
+          onStatus: (status) => {
+            setGuestStatus(status);
+            if (status === 'CONNECTED') {
+              setBusyText(null);
+              setErrorText(null);
+              setCanRetry(false);
+              saveGuestSessionRoom(playerId, code);
+              syncRoomQueryParam(code);
+            }
+          },
+          onDiagnostic: (diag) => {
+            setGuestDiag(diag);
+          },
+          onView: (nextView) => {
+            setView(nextView);
+          },
+          onError: (msg, fatal) => {
+            setBusyText(null);
+            setErrorText(msg);
+            setCanRetry(!fatal);
+            if (fatal) {
+              clearGuestSessionRoom(playerId);
+            }
+          },
+        },
+        useRelay,
+      );
     },
-    [playerId, teardownSessions],
+    [forceRelay, playerId, teardownSessions],
   );
 
   // Auto-rejoin previous room after accidental guest page refresh
@@ -206,7 +227,7 @@ export const App: React.FC = () => {
     setErrorText(null);
     if (guestRef.current) {
       setBusyText('JOINING');
-      guestRef.current.retry();
+      guestRef.current.retry(forceRelay);
     } else {
       handleJoinRoom();
     }
@@ -219,6 +240,7 @@ export const App: React.FC = () => {
     setRole('none');
     setView(null);
     setBusyText(null);
+    setGuestDiag(null);
     setErrorText(null);
     setCanRetry(false);
   };
@@ -278,6 +300,9 @@ export const App: React.FC = () => {
           onNameChange={handleNameChange}
           roomCodeInput={roomCodeInput}
           onRoomCodeChange={setRoomCodeInput}
+          forceRelay={forceRelay}
+          onForceRelayChange={setForceRelay}
+          guestDiag={guestDiag}
           busyText={busyText}
           errorText={errorText}
           canRetry={canRetry}
