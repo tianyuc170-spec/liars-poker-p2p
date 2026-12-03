@@ -29,12 +29,10 @@ import {
   resolveGuestIceServers,
   resolveHostIceConfig,
   saveHostTurnServers,
-  type BoundRelayConfig,
 } from './net/relay.ts';
 
 type Role = 'none' | 'host' | 'guest';
 
-// Read & scrub #relay=... from URL bar once at module load (safe under React StrictMode)
 const INITIAL_INVITE = consumeInitialInvite();
 
 export const App: React.FC = () => {
@@ -53,6 +51,7 @@ export const App: React.FC = () => {
     () => loadHostTurnServers(),
   );
   const [hostRelayEnabled, setHostRelayEnabled] = useState<boolean>(false);
+  const [hostForceRelay, setHostForceRelay] = useState<boolean>(false);
 
   const [role, setRole] = useState<Role>('none');
   const [view, setView] = useState<RoomView | null>(null);
@@ -61,7 +60,7 @@ export const App: React.FC = () => {
   const [guestStatus, setGuestStatus] =
     useState<GuestConnectionStatus>('CONNECTING');
   const [guestDiag, setGuestDiag] = useState<GuestDiagnostic | null>(null);
-  const [forceRelay, setForceRelay] = useState<boolean>(false);
+  const [guestForceRelay, setGuestForceRelay] = useState<boolean>(false);
   const [errorText, setErrorText] = useState<string | null>(null);
   const [canRetry, setCanRetry] = useState(false);
   const [muted, setMuted] = useState<boolean>(() => soundManager.isMuted());
@@ -69,17 +68,11 @@ export const App: React.FC = () => {
 
   const hostRef = useRef<HostSession | null>(null);
   const guestRef = useRef<GuestSession | null>(null);
-  const boundRelayRef = useRef<BoundRelayConfig | null>(
-    INITIAL_INVITE.boundRelay,
-  );
   const lanFromUrlRef = useRef<boolean>(INITIAL_INVITE.lanFromUrl);
-  const activeHostTurnRef = useRef<RTCIceServer[] | null>(null);
   const lastSfxSeqRef = useRef<number>(0);
   const bangTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const clearBoundRelay = useCallback(() => {
-    boundRelayRef.current = null;
-    INITIAL_INVITE.boundRelay = null;
+  const clearUrlLanFlag = useCallback(() => {
     lanFromUrlRef.current = false;
   }, []);
 
@@ -146,11 +139,8 @@ export const App: React.FC = () => {
 
   const handleRoomCodeChange = (val: string) => {
     const clean = val.replace(/\D/g, '').slice(0, 4);
-    if (
-      boundRelayRef.current &&
-      clean !== boundRelayRef.current.boundRoomId
-    ) {
-      clearBoundRelay();
+    if (clean !== INITIAL_INVITE.roomCode) {
+      clearUrlLanFlag();
     }
     setRoomCodeInput(clean);
   };
@@ -180,8 +170,7 @@ export const App: React.FC = () => {
     saveName(playerId, name);
     teardownSessions();
     clearGuestSessionRoom(playerId);
-    // Strict isolation: creating a room discards any temporary invite relay
-    clearBoundRelay();
+    clearUrlLanFlag();
 
     const ownTurn = loadHostTurnServers();
     setHostTurnServers(ownTurn);
@@ -189,7 +178,6 @@ export const App: React.FC = () => {
       hostRelayEnabled,
       ownTurn,
     );
-    activeHostTurnRef.current = isRelayMode ? ownTurn : null;
 
     setIsRelayRoom(isRelayMode);
     setErrorText(null);
@@ -217,33 +205,28 @@ export const App: React.FC = () => {
         },
       },
       iceServers,
-      false,
+      isRelayMode && hostForceRelay,
     );
   };
 
   const connectAsGuest = useCallback(
     (code: string, displayName: string, relayOverride?: boolean) => {
-      const useRelay =
-        typeof relayOverride === 'boolean' ? relayOverride : forceRelay;
-      teardownSessions();
-      activeHostTurnRef.current = null;
+      const ownTurn = loadHostTurnServers();
+      const hasOwnTurn = Boolean(ownTurn && ownTurn.length > 0);
+      const requestedRelay =
+        typeof relayOverride === 'boolean' ? relayOverride : guestForceRelay;
+      const effectiveForceRelay =
+        !lanFromUrlRef.current && hasOwnTurn && requestedRelay;
 
-      // Strict isolation: temporary relay only valid for its exact boundRoomId
-      if (
-        boundRelayRef.current &&
-        boundRelayRef.current.boundRoomId !== code
-      ) {
-        clearBoundRelay();
-      }
+      teardownSessions();
 
       const guestIceServers = resolveGuestIceServers(
-        code,
-        boundRelayRef.current,
         lanFromUrlRef.current,
+        ownTurn,
       );
-      const relayActive = guestIceServers.length > 0;
+      const isCrossNet = guestIceServers.length > 0;
 
-      setIsRelayRoom(relayActive);
+      setIsRelayRoom(isCrossNet);
       setErrorText(null);
       setCanRetry(false);
       setGuestDiag({ stage: '正在连接信令服务器…', iceState: 'new' });
@@ -263,7 +246,7 @@ export const App: React.FC = () => {
               setErrorText(null);
               setCanRetry(false);
               saveGuestSessionRoom(playerId, code);
-              syncRoomQueryParam(code, !relayActive);
+              syncRoomQueryParam(code, !isCrossNet);
             }
           },
           onDiagnostic: (diag) => {
@@ -282,10 +265,10 @@ export const App: React.FC = () => {
           },
         },
         guestIceServers,
-        relayActive && useRelay,
+        effectiveForceRelay,
       );
     },
-    [clearBoundRelay, forceRelay, playerId, teardownSessions],
+    [guestForceRelay, playerId, teardownSessions],
   );
 
   // Auto-rejoin previous room after accidental guest page refresh
@@ -319,8 +302,11 @@ export const App: React.FC = () => {
     soundManager.unlock();
     setErrorText(null);
     if (guestRef.current) {
+      const ownTurn = loadHostTurnServers();
+      const canForceRelay =
+        isRelayRoom && Boolean(ownTurn && ownTurn.length > 0) && guestForceRelay;
       setBusyText('JOINING');
-      guestRef.current.retry(isRelayRoom && forceRelay);
+      guestRef.current.retry(canForceRelay);
     } else {
       handleJoinRoom();
     }
@@ -329,9 +315,7 @@ export const App: React.FC = () => {
   const handleLeave = () => {
     teardownSessions();
     clearGuestSessionRoom(playerId);
-    // Strict isolation: leaving room wipes temporary invite relay from memory
-    clearBoundRelay();
-    activeHostTurnRef.current = null;
+    clearUrlLanFlag();
     syncRoomQueryParam(null);
     setRole('none');
     setView(null);
@@ -369,12 +353,9 @@ export const App: React.FC = () => {
     setMuted(next);
   };
 
-  const lobbyInviteUrl =
-    view && role === 'host'
-      ? buildInviteUrl(view.roomCode, activeHostTurnRef.current)
-      : view
-        ? buildInviteUrl(view.roomCode, null)
-        : '';
+  const lobbyInviteUrl = view
+    ? buildInviteUrl(view.roomCode, !isRelayRoom)
+    : '';
 
   return (
     <div className={`app-viewport ${bangFx ? 'bang-shake' : ''}`}>
@@ -413,8 +394,10 @@ export const App: React.FC = () => {
           }
           onSaveHostTurnJson={handleSaveHostTurnJson}
           onClearHostTurn={handleClearHostTurn}
-          forceRelay={forceRelay}
-          onForceRelayChange={setForceRelay}
+          hostForceRelay={hostForceRelay}
+          onHostForceRelayChange={setHostForceRelay}
+          guestForceRelay={guestForceRelay}
+          onGuestForceRelayChange={setGuestForceRelay}
           guestDiag={guestDiag}
           busyText={busyText}
           errorText={errorText}

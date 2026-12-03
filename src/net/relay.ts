@@ -1,15 +1,12 @@
-export const DOMESTIC_STUN_SERVERS: RTCIceServer[] = [
+export const PUBLIC_STUN_SERVERS: RTCIceServer[] = [
   { urls: 'stun:stun.qq.com:3478' },
   { urls: 'stun:stun.miwifi.com:3478' },
   { urls: 'stun:stun.cloudflare.com:3478' },
+  { urls: 'stun:stun.relay.metered.ca:80' },
 ];
 
 const HOST_TURN_STORAGE_KEY = 'liars_poker_host_turn_servers';
 
-export interface BoundRelayConfig {
-  boundRoomId: string;
-  iceServers: RTCIceServer[];
-}
 
 export type ParseIceResult =
   | { ok: true; servers: RTCIceServer[] }
@@ -117,57 +114,6 @@ export function clearHostTurnServers(): void {
   }
 }
 
-function toBase64Url(bytes: Uint8Array): string {
-  let binary = '';
-  for (let i = 0; i < bytes.length; i++) {
-    binary += String.fromCharCode(bytes[i]);
-  }
-  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-}
-
-function fromBase64Url(encoded: string): Uint8Array | null {
-  try {
-    const base64 = encoded.replace(/-/g, '+').replace(/_/g, '/');
-    const padLen = (4 - (base64.length % 4)) % 4;
-    const padded = base64 + '='.repeat(padLen);
-    const binary = atob(padded);
-    const bytes = new Uint8Array(binary.length);
-    for (let i = 0; i < binary.length; i++) {
-      bytes[i] = binary.charCodeAt(i);
-    }
-    return bytes;
-  } catch {
-    return null;
-  }
-}
-
-export function encodeRelayPayload(servers: RTCIceServer[]): string {
-  const json = JSON.stringify(servers);
-  const bytes = new TextEncoder().encode(json);
-  return toBase64Url(bytes);
-}
-
-export function decodeRelayPayload(encoded: string): RTCIceServer[] | null {
-  if (!encoded || encoded.trim().length === 0) return null;
-  const bytes = fromBase64Url(encoded.trim());
-  if (!bytes) return null;
-  try {
-    const json = new TextDecoder().decode(bytes);
-    const res = parseIceServersJson(json);
-    return res.ok ? res.servers : null;
-  } catch {
-    return null;
-  }
-}
-
-export function extractRelayParamFromHash(hash: string): string | null {
-  if (!hash || hash.length <= 1) return null;
-  const raw = hash.startsWith('#') ? hash.slice(1) : hash;
-  const params = new URLSearchParams(raw);
-  const relay = params.get('relay');
-  return relay && relay.trim().length > 0 ? relay.trim() : null;
-}
-
 export function resolveHostIceConfig(
   relayEnabled: boolean,
   hostTurnServers: RTCIceServer[] | null,
@@ -175,7 +121,7 @@ export function resolveHostIceConfig(
   if (relayEnabled && hostTurnServers && hostTurnServers.length > 0) {
     return {
       isRelayMode: true,
-      iceServers: [...DOMESTIC_STUN_SERVERS, ...hostTurnServers],
+      iceServers: [...PUBLIC_STUN_SERVERS, ...hostTurnServers],
     };
   }
   return {
@@ -185,17 +131,14 @@ export function resolveHostIceConfig(
 }
 
 export function resolveGuestIceServers(
-  targetRoomId: string,
-  boundRelay: BoundRelayConfig | null,
   lanOnly = false,
+  ownTurnServers: RTCIceServer[] | null = null,
 ): RTCIceServer[] {
-  if (
-    !lanOnly &&
-    boundRelay &&
-    boundRelay.boundRoomId === targetRoomId &&
-    boundRelay.iceServers.length > 0
-  ) {
-    return [...DOMESTIC_STUN_SERVERS, ...boundRelay.iceServers];
+  if (lanOnly) {
+    return [];
   }
-  return [];
+  if (ownTurnServers && ownTurnServers.length > 0) {
+    return [...PUBLIC_STUN_SERVERS, ...ownTurnServers];
+  }
+  return [...PUBLIC_STUN_SERVERS];
 }

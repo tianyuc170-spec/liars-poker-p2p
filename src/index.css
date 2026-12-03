@@ -264,6 +264,16 @@ button:disabled {
   margin: 0;
 }
 
+.relay-toggle.disabled,
+.relay-toggle.disabled input[type='checkbox'] {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.relay-sub-toggle {
+  padding-left: 22px;
+}
+
 .diag-line {
   display: flex;
   align-items: center;

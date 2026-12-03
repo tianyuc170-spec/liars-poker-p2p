@@ -54,7 +54,11 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
             <span className="room-code-label">
               房间号 ·{' '}
               <span data-testid="room-mode-badge">
-                {isRelayRoom ? '🌐 跨网中继' : '🏠 仅局域网'}
+                {isRelayRoom
+                  ? isHost
+                    ? '🌐 跨网中继'
+                    : '🌐 跨网联机'
+                  : '🏠 仅局域网'}
               </span>
             </span>
             <span className="room-code-value" data-testid="room-code">

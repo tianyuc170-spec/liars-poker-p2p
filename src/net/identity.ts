@@ -1,10 +1,3 @@
-import {
-  decodeRelayPayload,
-  encodeRelayPayload,
-  extractRelayParamFromHash,
-  type BoundRelayConfig,
-} from './relay.ts';
-
 const UID_STORAGE_KEY = 'liars_poker_uid';
 const NAME_STORAGE_PREFIX = 'liars_poker_name_';
 const GUEST_SESSION_PREFIX = 'liars_poker_guest_room_';
@@ -12,7 +5,6 @@ const GUEST_SESSION_PREFIX = 'liars_poker_guest_room_';
 export interface InitialInviteContext {
   roomCode: string;
   lanFromUrl: boolean;
-  boundRelay: BoundRelayConfig | null;
 }
 
 function createRandomUid(): string {
@@ -56,34 +48,9 @@ export function consumeInitialInvite(): InitialInviteContext {
   const roomCode = digits.length === 4 ? digits : '';
   const lanFromUrl = params.get('lan') === '1';
 
-  const rawRelay = extractRelayParamFromHash(window.location.hash);
-  if (rawRelay !== null || window.location.hash.includes('relay=')) {
-    try {
-      window.history.replaceState(
-        null,
-        '',
-        window.location.pathname + window.location.search,
-      );
-    } catch {
-      // ignore history errors
-    }
-  }
-
-  let boundRelay: BoundRelayConfig | null = null;
-  if (roomCode && !lanFromUrl && rawRelay) {
-    const decoded = decodeRelayPayload(rawRelay);
-    if (decoded && decoded.length > 0) {
-      boundRelay = {
-        boundRoomId: roomCode,
-        iceServers: decoded,
-      };
-    }
-  }
-
   return {
     roomCode,
     lanFromUrl,
-    boundRelay,
   };
 }
 
@@ -154,15 +121,10 @@ export function syncRoomQueryParam(
   }
 }
 
-export function buildInviteUrl(
-  roomCode: string,
-  relayTurnServers: RTCIceServer[] | null = null,
-): string {
+export function buildInviteUrl(roomCode: string, lanMode = false): string {
   const url = new URL(window.location.origin + window.location.pathname);
   url.searchParams.set('room', roomCode);
-  if (relayTurnServers && relayTurnServers.length > 0) {
-    url.hash = `relay=${encodeRelayPayload(relayTurnServers)}`;
-  } else {
+  if (lanMode) {
     url.searchParams.set('lan', '1');
   }
   return url.toString();

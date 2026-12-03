@@ -13,8 +13,10 @@ interface HomeScreenProps {
   hostTurnInitialJson: string;
   onSaveHostTurnJson: (raw: string) => { ok: boolean; message: string };
   onClearHostTurn: () => void;
-  forceRelay: boolean;
-  onForceRelayChange: (val: boolean) => void;
+  hostForceRelay: boolean;
+  onHostForceRelayChange: (val: boolean) => void;
+  guestForceRelay: boolean;
+  onGuestForceRelayChange: (val: boolean) => void;
   guestDiag: GuestDiagnostic | null;
   busyText: string | null;
   errorText: string | null;
@@ -36,8 +38,10 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   hostTurnInitialJson,
   onSaveHostTurnJson,
   onClearHostTurn,
-  forceRelay,
-  onForceRelayChange,
+  hostForceRelay,
+  onHostForceRelayChange,
+  guestForceRelay,
+  onGuestForceRelayChange,
   guestDiag,
   busyText,
   errorText,
@@ -101,6 +105,21 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             />
             <span>启用跨网中继（关闭则仅限局域网）</span>
           </label>
+          {hostRelayEnabled && hasHostTurnConfig && (
+            <label
+              className="relay-toggle relay-sub-toggle"
+              htmlFor="host-force-relay-checkbox"
+            >
+              <input
+                id="host-force-relay-checkbox"
+                type="checkbox"
+                checked={hostForceRelay}
+                disabled={isBusy}
+                onChange={(e) => onHostForceRelayChange(e.target.checked)}
+              />
+              <span>网络受限时强制走中继（Relay）</span>
+            </label>
+          )}
           {hostRelayEnabled && !hasHostTurnConfig && (
             <div className="mode-warn" data-testid="host-turn-missing-warn">
               本机尚未配置 TURN，建房将自动降级为仅局域网直连
@@ -148,15 +167,21 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           </button>
         </div>
 
-        <label className="relay-toggle" htmlFor="force-relay-checkbox">
+        <label
+          className={`relay-toggle${!hasHostTurnConfig ? ' disabled' : ''}`}
+          htmlFor="force-relay-checkbox"
+        >
           <input
             id="force-relay-checkbox"
             type="checkbox"
-            checked={forceRelay}
-            disabled={isBusy}
-            onChange={(e) => onForceRelayChange(e.target.checked)}
+            checked={hasHostTurnConfig && guestForceRelay}
+            disabled={isBusy || !hasHostTurnConfig}
+            onChange={(e) => onGuestForceRelayChange(e.target.checked)}
           />
-          <span>网络受限时强制走中继（Relay）</span>
+          <span>
+            网络受限时强制走中继（Relay）
+            {!hasHostTurnConfig ? '（未配本地 TURN 已禁用）' : ''}
+          </span>
         </label>
 
         {(busyText === 'JOINING' || errorText) && guestDiag && (
