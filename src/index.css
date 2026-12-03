@@ -146,6 +146,7 @@ button:disabled {
   width: 100%;
   max-width: 420px;
   max-height: 100%;
+  overflow-y: auto;
   background: var(--bg-panel);
   border: 1px solid var(--border-subtle);
   border-radius: 18px;
@@ -153,7 +154,7 @@ button:disabled {
   box-shadow: 0 20px 50px rgba(0, 0, 0, 0.65);
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 12px;
 }
 
 .brand-header {
@@ -281,6 +282,91 @@ button:disabled {
   font-size: 10px;
   color: var(--text-muted);
   white-space: nowrap;
+}
+
+.host-mode-box {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.mode-warn {
+  font-size: 11px;
+  color: #f4c678;
+  padding-left: 22px;
+}
+
+.relay-settings {
+  background: rgba(0, 0, 0, 0.28);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 10px;
+  padding: 8px 10px;
+}
+
+.relay-settings-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--text-main);
+  cursor: pointer;
+  list-style: none;
+}
+
+.relay-settings-summary::-webkit-details-marker {
+  display: none;
+}
+
+.tag-muted {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text-muted);
+}
+
+.relay-settings-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.tavern-textarea {
+  width: 100%;
+  background: rgba(10, 8, 7, 0.88);
+  border: 1px solid rgba(226, 180, 90, 0.25);
+  border-radius: 8px;
+  padding: 8px 10px;
+  color: var(--text-main);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  line-height: 1.4;
+  resize: vertical;
+  outline: none;
+}
+
+.tavern-textarea:focus {
+  border-color: var(--gold);
+}
+
+.relay-settings-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.turn-feedback {
+  font-size: 11px;
+  border-radius: 6px;
+  padding: 4px 8px;
+}
+
+.turn-feedback.ok {
+  background: rgba(94, 198, 134, 0.15);
+  color: #7ee2a3;
+}
+
+.turn-feedback.err {
+  background: rgba(224, 62, 62, 0.18);
+  color: #ffb8b8;
 }
 
 .btn {

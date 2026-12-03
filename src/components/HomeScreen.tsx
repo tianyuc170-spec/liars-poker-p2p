@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import type { GuestDiagnostic } from '../net/p2p.ts';
 
 interface HomeScreenProps {
@@ -6,6 +6,13 @@ interface HomeScreenProps {
   onNameChange: (val: string) => void;
   roomCodeInput: string;
   onRoomCodeChange: (val: string) => void;
+  hostRelayEnabled: boolean;
+  onHostRelayEnabledChange: (val: boolean) => void;
+  hasHostTurnConfig: boolean;
+  hostTurnCount: number;
+  hostTurnInitialJson: string;
+  onSaveHostTurnJson: (raw: string) => { ok: boolean; message: string };
+  onClearHostTurn: () => void;
   forceRelay: boolean;
   onForceRelayChange: (val: boolean) => void;
   guestDiag: GuestDiagnostic | null;
@@ -22,6 +29,13 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   onNameChange,
   roomCodeInput,
   onRoomCodeChange,
+  hostRelayEnabled,
+  onHostRelayEnabledChange,
+  hasHostTurnConfig,
+  hostTurnCount,
+  hostTurnInitialJson,
+  onSaveHostTurnJson,
+  onClearHostTurn,
   forceRelay,
   onForceRelayChange,
   guestDiag,
@@ -34,6 +48,22 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
 }) => {
   const isBusy = busyText !== null;
   const cleanRoom = roomCodeInput.replace(/\D/g, '').slice(0, 4);
+  const [turnInput, setTurnInput] = useState<string>(hostTurnInitialJson);
+  const [turnFeedback, setTurnFeedback] = useState<{
+    ok: boolean;
+    message: string;
+  } | null>(null);
+
+  const handleSaveTurn = () => {
+    const res = onSaveHostTurnJson(turnInput);
+    setTurnFeedback(res);
+  };
+
+  const handleClearTurn = () => {
+    onClearHostTurn();
+    setTurnInput('');
+    setTurnFeedback({ ok: true, message: '已清空本机 TURN 配置' });
+  };
 
   return (
     <div className="screen-scroll-safe home-screen">
@@ -58,6 +88,24 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             disabled={isBusy}
             onChange={(e) => onNameChange(e.target.value)}
           />
+        </div>
+
+        <div className="host-mode-box">
+          <label className="relay-toggle" htmlFor="host-relay-switch">
+            <input
+              id="host-relay-switch"
+              type="checkbox"
+              checked={hostRelayEnabled}
+              disabled={isBusy}
+              onChange={(e) => onHostRelayEnabledChange(e.target.checked)}
+            />
+            <span>启用跨网中继（关闭则仅限局域网）</span>
+          </label>
+          {hostRelayEnabled && !hasHostTurnConfig && (
+            <div className="mode-warn" data-testid="host-turn-missing-warn">
+              本机尚未配置 TURN，建房将自动降级为仅局域网直连
+            </div>
+          )}
         </div>
 
         <button
@@ -132,6 +180,52 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             )}
           </div>
         )}
+
+        <details className="relay-settings">
+          <summary className="relay-settings-summary">
+            <span>⚙️ 跨网中继设置（仅房主本地配置）</span>
+            <span className={`tag ${hasHostTurnConfig ? 'tag-self' : 'tag-muted'}`}>
+              {hasHostTurnConfig ? `已存 ${hostTurnCount} 条` : '未配置'}
+            </span>
+          </summary>
+          <div className="relay-settings-body">
+            <textarea
+              id="turn-json-input"
+              className="tavern-textarea"
+              rows={3}
+              placeholder='粘贴 iceServers JSON 数组，例如 [{"urls":"turn:...","username":"...","credential":"..."}]'
+              value={turnInput}
+              disabled={isBusy}
+              onChange={(e) => setTurnInput(e.target.value)}
+            />
+            <div className="relay-settings-actions">
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                disabled={isBusy}
+                onClick={handleSaveTurn}
+              >
+                校验并保存
+              </button>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                disabled={isBusy}
+                onClick={handleClearTurn}
+              >
+                一键清空
+              </button>
+            </div>
+            {turnFeedback && (
+              <div
+                className={`turn-feedback ${turnFeedback.ok ? 'ok' : 'err'}`}
+                data-testid="turn-feedback"
+              >
+                {turnFeedback.message}
+              </div>
+            )}
+          </div>
+        </details>
 
         <div className="rules-mini">
           <div>🃏 共 20 张牌：6A / 6K / 6Q / 2 JOKER（万能）</div>

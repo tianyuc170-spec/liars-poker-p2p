@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
-    "test": "node --test src/game/engine.test.ts"
+    "test": "node --test src/game/engine.test.ts src/net/relay.test.ts"
   },
   "dependencies": {
     "peerjs": "^1.5.5",

@@ -18,45 +18,19 @@ import type { ClientMsg, RoomView, ServerMsg } from '../game/types.ts';
 
 export const PEER_PREFIX = 'liars-poker-v1-';
 
-export const ICE_SERVERS: RTCIceServer[] = [
-  // 国内可直连 STUN
-  { urls: 'stun:stun.qq.com:3478' },
-  { urls: 'stun:stun.miwifi.com:3478' },
-  { urls: 'stun:stun.cloudflare.com:3478' },
-  // Metered STUN + TURN 中继（含 TCP/443 穿透）
-  {
-    urls: 'stun:stun.relay.metered.ca:80',
-  },
-  {
-    urls: 'turn:global.relay.metered.ca:80',
-    username: '3158e14b3546a9fab33ea3da',
-    credential: 'MT809iqRCdRi7cJK',
-  },
-  {
-    urls: 'turn:global.relay.metered.ca:80?transport=tcp',
-    username: '3158e14b3546a9fab33ea3da',
-    credential: 'MT809iqRCdRi7cJK',
-  },
-  {
-    urls: 'turn:global.relay.metered.ca:443',
-    username: '3158e14b3546a9fab33ea3da',
-    credential: 'MT809iqRCdRi7cJK',
-  },
-  {
-    urls: 'turns:global.relay.metered.ca:443?transport=tcp',
-    username: '3158e14b3546a9fab33ea3da',
-    credential: 'MT809iqRCdRi7cJK',
-  },
-];
-
 export const CONNECT_TIMEOUT_MS = 15_000;
 const MAX_HOST_RETRIES = 8;
 
-export function buildRtcConfig(forceRelay = false): RTCConfiguration {
+export function buildRtcConfig(
+  iceServers: RTCIceServer[],
+  forceRelay = false,
+): RTCConfiguration {
   return {
-    iceServers: ICE_SERVERS,
+    iceServers,
     iceCandidatePoolSize: 10,
-    ...(forceRelay ? { iceTransportPolicy: 'relay' as const } : {}),
+    ...(forceRelay && iceServers.length > 0
+      ? { iceTransportPolicy: 'relay' as const }
+      : {}),
   };
 }
 
@@ -128,6 +102,7 @@ export class HostSession {
   private state: EngineState | null = null;
   private hostId: string;
   private hostName: string;
+  private iceServers: RTCIceServer[];
   private forceRelay: boolean;
   private callbacks: HostCallbacks;
   private connsByPlayer = new Map<string, DataConnection>();
@@ -140,11 +115,13 @@ export class HostSession {
     hostId: string,
     hostName: string,
     callbacks: HostCallbacks,
+    iceServers: RTCIceServer[] = [],
     forceRelay = false,
   ) {
     this.hostId = hostId;
     this.hostName = hostName;
     this.callbacks = callbacks;
+    this.iceServers = [...iceServers];
     this.forceRelay = forceRelay;
     this.attemptCreatePeer();
   }
@@ -153,7 +130,7 @@ export class HostSession {
     if (this.destroyed) return;
     const roomCode = randomRoomCode();
     const peer = new Peer(`${PEER_PREFIX}${roomCode}`, {
-      config: buildRtcConfig(this.forceRelay),
+      config: buildRtcConfig(this.iceServers, this.forceRelay),
     });
     this.peer = peer;
 
@@ -395,6 +372,7 @@ export class GuestSession {
   private roomCode: string;
   private playerId: string;
   private playerName: string;
+  private iceServers: RTCIceServer[];
   private forceRelay: boolean;
   private callbacks: GuestCallbacks;
   private peer: Peer | null = null;
@@ -417,12 +395,14 @@ export class GuestSession {
     playerId: string,
     playerName: string,
     callbacks: GuestCallbacks,
+    iceServers: RTCIceServer[] = [],
     forceRelay = false,
   ) {
     this.roomCode = roomCode;
     this.playerId = playerId;
     this.playerName = playerName;
     this.callbacks = callbacks;
+    this.iceServers = [...iceServers];
     this.forceRelay = forceRelay;
 
     this.visibilityHandler = () => {
@@ -544,7 +524,7 @@ export class GuestSession {
     );
 
     const peer = new Peer({
-      config: buildRtcConfig(this.forceRelay),
+      config: buildRtcConfig(this.iceServers, this.forceRelay),
     });
     this.peer = peer;
 

@@ -1,10 +1,11 @@
 import React, { useState } from 'react';
 import type { RoomView } from '../game/types.ts';
-import { buildInviteUrl } from '../net/identity.ts';
 
 interface LobbyScreenProps {
   view: RoomView;
   isHost: boolean;
+  isRelayRoom: boolean;
+  inviteUrl: string;
   onStartGame: () => void;
   onLeave: () => void;
   errorText: string | null;
@@ -13,6 +14,8 @@ interface LobbyScreenProps {
 export const LobbyScreen: React.FC<LobbyScreenProps> = ({
   view,
   isHost,
+  isRelayRoom,
+  inviteUrl,
   onStartGame,
   onLeave,
   errorText,
@@ -20,14 +23,13 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
   const [copied, setCopied] = useState(false);
 
   const handleCopyInvite = async () => {
-    const url = buildInviteUrl(view.roomCode);
     try {
-      await navigator.clipboard.writeText(url);
+      await navigator.clipboard.writeText(inviteUrl);
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     } catch {
       const textarea = document.createElement('textarea');
-      textarea.value = url;
+      textarea.value = inviteUrl;
       textarea.style.position = 'fixed';
       textarea.style.opacity = '0';
       document.body.appendChild(textarea);
@@ -49,7 +51,12 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
       <div className="tavern-card lobby-card">
         <div className="lobby-top">
           <div className="room-code-box">
-            <span className="room-code-label">房间号</span>
+            <span className="room-code-label">
+              房间号 ·{' '}
+              <span data-testid="room-mode-badge">
+                {isRelayRoom ? '🌐 跨网中继' : '🏠 仅局域网'}
+              </span>
+            </span>
             <span className="room-code-value" data-testid="room-code">
               {view.roomCode}
             </span>
@@ -57,6 +64,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
           <button
             type="button"
             className="btn btn-secondary btn-sm"
+            data-testid="copy-invite-btn"
             onClick={handleCopyInvite}
           >
             {copied ? '✓ 已复制邀请链接' : '🔗 复制邀请链接'}
