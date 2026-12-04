@@ -14,6 +14,7 @@ export interface InternalPlayer {
   name: string;
   alive: boolean;
   online: boolean;
+  waiting: boolean;
   hand: Card[];
   bulletIndex: number;
   shots: number;
@@ -109,6 +110,7 @@ export function createInitialState(
         name: sanitizeName(hostName, 0),
         alive: true,
         online: true,
+        waiting: false,
         hand: [],
         bulletIndex: 0,
         shots: 0,
@@ -148,25 +150,25 @@ export function joinPlayer(
         lastEventText:
           state.phase === 'LOBBY'
             ? `${nextName} 已入座`
-            : `${nextName} 重新连回牌桌`,
+            : existing.waiting
+              ? `${nextName} 重新连回观战席`
+              : `${nextName} 重新连回牌桌`,
       },
     };
-  }
-
-  if (state.phase !== 'LOBBY') {
-    return fail('GAME_IN_PROGRESS', '对局进行中，请等待本局结束');
   }
 
   if (state.players.length >= 4) {
     return fail('ROOM_FULL', '房间已满（最多 4 人）');
   }
 
+  const isWaiting = state.phase !== 'LOBBY';
   const playerName = sanitizeName(name, state.players.length);
   const newPlayer: InternalPlayer = {
     id: playerId,
     name: playerName,
     alive: true,
     online: true,
+    waiting: isWaiting,
     hand: [],
     bulletIndex: 0,
     shots: 0,
@@ -177,7 +179,9 @@ export function joinPlayer(
     state: {
       ...state,
       players: [...state.players, newPlayer],
-      lastEventText: `${playerName} 加入了酒馆`,
+      lastEventText: isWaiting
+        ? `${playerName} 加入房间（观战候场中）`
+        : `${playerName} 加入了酒馆`,
     },
   };
 }
@@ -209,7 +213,7 @@ export function computeMustCallLiar(state: EngineState): boolean {
     return false;
   }
   const playersWithCards = state.players.filter(
-    (p) => p.alive && p.hand.length > 0,
+    (p) => !p.waiting && p.alive && p.hand.length > 0,
   );
   return (
     playersWithCards.length === 1 &&
@@ -226,14 +230,14 @@ function findNextActivePlayerId(
   if (len === 0) return null;
   const startIdx = players.findIndex((p) => p.id === fromPlayerId);
   if (startIdx === -1) {
-    const first = players.find((p) => p.alive && p.hand.length > 0);
+    const first = players.find((p) => !p.waiting && p.alive && p.hand.length > 0);
     return first ? first.id : null;
   }
 
   const offsetStart = includeFrom ? 0 : 1;
   for (let step = offsetStart; step < len + offsetStart; step++) {
     const candidate = players[(startIdx + step) % len];
-    if (candidate.alive && candidate.hand.length > 0) {
+    if (!candidate.waiting && candidate.alive && candidate.hand.length > 0) {
       return candidate.id;
     }
   }
@@ -249,13 +253,13 @@ function findNextAlivePlayerId(
   if (len === 0) return null;
   const startIdx = players.findIndex((p) => p.id === fromPlayerId);
   if (startIdx === -1) {
-    const first = players.find((p) => p.alive);
+    const first = players.find((p) => !p.waiting && p.alive);
     return first ? first.id : null;
   }
   const offsetStart = includeFrom ? 0 : 1;
   for (let step = offsetStart; step < len + offsetStart; step++) {
     const candidate = players[(startIdx + step) % len];
-    if (candidate.alive) {
+    if (!candidate.waiting && candidate.alive) {
       return candidate.id;
     }
   }
@@ -272,7 +276,7 @@ export function startNewRound(
   let cursor = 0;
 
   const players = state.players.map((p) => {
-    if (!p.alive) {
+    if (p.waiting || !p.alive) {
       return { ...p, hand: [] };
     }
     const hand = sortHand(deck.slice(cursor, cursor + 5));
@@ -282,7 +286,7 @@ export function startNewRound(
 
   const starterId = preferredStarterId
     ? findNextActivePlayerId(players, preferredStarterId, true)
-    : players.find((p) => p.alive && p.hand.length > 0)?.id ?? null;
+    : players.find((p) => !p.waiting && p.alive && p.hand.length > 0)?.id ?? null;
 
   const starterName =
     players.find((p) => p.id === starterId)?.name ?? '未知玩家';
@@ -321,6 +325,7 @@ export function startGame(
   const resetPlayers: InternalPlayer[] = state.players.map((p) => ({
     ...p,
     alive: true,
+    waiting: false,
     shots: 0,
     bulletIndex: Math.floor(rng() * 6),
     hand: [],
@@ -365,6 +370,9 @@ export function playCards(
     return fail('INVALID_ACTION', '玩家不存在');
   }
   const player = state.players[playerIdx];
+  if (player.waiting) {
+    return fail('INVALID_ACTION', '观战候场中，无法出牌');
+  }
   if (!player.alive) {
     return fail('INVALID_ACTION', '已淘汰玩家无法出牌');
   }
@@ -417,8 +425,8 @@ export function callLiar(state: EngineState, playerId: string): EngineResult {
 
   const caller = state.players.find((p) => p.id === playerId);
   const accused = state.players.find((p) => p.id === state.lastPlay?.playerId);
-  if (!caller || !caller.alive || !accused) {
-    return fail('INVALID_ACTION', '玩家状态异常');
+  if (!caller || caller.waiting || !caller.alive || !accused) {
+    return fail('INVALID_ACTION', caller?.waiting ? '观战候场中，无法质疑' : '玩家状态异常');
   }
 
   const target = state.targetCard;
@@ -483,6 +491,9 @@ export function pullTrigger(state: EngineState, playerId: string): EngineResult 
   }
 
   const loser = state.players[loserIdx];
+  if (loser.waiting || !loser.alive) {
+    return fail('INVALID_ACTION', '当前状态无法扣动扳机');
+  }
   const hit = loser.shots === loser.bulletIndex;
   const shotsAfter = loser.shots + 1;
 
@@ -528,7 +539,7 @@ export function advanceAfterRoulette(
     return fail('INVALID_ACTION', '左轮结果尚未产生');
   }
 
-  const alivePlayers = state.players.filter((p) => p.alive);
+  const alivePlayers = state.players.filter((p) => !p.waiting && p.alive);
   if (alivePlayers.length <= 1) {
     const winner = alivePlayers[0] ?? null;
     const sfx = nextSfx(state, 'WIN');
@@ -560,6 +571,144 @@ export function advanceAfterRoulette(
   };
 }
 
+export function returnToLobby(
+  state: EngineState,
+  actorId: string,
+): EngineResult {
+  if (actorId !== state.hostId) {
+    return fail('INVALID_ACTION', '只有房主可以返回组队大厅');
+  }
+  if (state.phase === 'LOBBY') {
+    return fail('INVALID_ACTION', '当前已在组队大厅');
+  }
+
+  const players: InternalPlayer[] = state.players.map((p) => ({
+    ...p,
+    alive: true,
+    waiting: false,
+    hand: [],
+    bulletIndex: 0,
+    shots: 0,
+  }));
+
+  return {
+    ok: true,
+    state: {
+      ...state,
+      phase: 'LOBBY',
+      roundNumber: 0,
+      targetCard: null,
+      players,
+      currentTurnId: null,
+      lastPlay: null,
+      callerId: null,
+      loserId: null,
+      rouletteResult: null,
+      winnerId: null,
+      lastSfx: undefined,
+      lastEventText: '房主已将大家带回组队大厅，等待开启新局…',
+    },
+  };
+}
+
+export function kickPlayer(
+  state: EngineState,
+  actorId: string,
+  targetId: string,
+): EngineResult {
+  if (actorId !== state.hostId) {
+    return fail('INVALID_ACTION', '只有房主可以移出玩家');
+  }
+  if (state.phase !== 'LOBBY') {
+    return fail('INVALID_ACTION', '只能在组队大厅移出玩家');
+  }
+  if (targetId === state.hostId) {
+    return fail('INVALID_ACTION', '房主不能移出自己');
+  }
+  const target = state.players.find((p) => p.id === targetId);
+  if (!target) {
+    return fail('INVALID_ACTION', '目标玩家不在房间内');
+  }
+
+  return {
+    ok: true,
+    state: {
+      ...state,
+      players: state.players.filter((p) => p.id !== targetId),
+      lastEventText: `房主已将 ${target.name} 移出房间`,
+    },
+  };
+}
+
+export function leavePlayer(
+  state: EngineState,
+  actorId: string,
+  playerId: string,
+): EngineResult {
+  if (actorId !== playerId) {
+    return fail('INVALID_ACTION', '只能退出自己的席位');
+  }
+  if (playerId === state.hostId) {
+    return fail('INVALID_ACTION', '房主无法作为访客退房');
+  }
+  const target = state.players.find((p) => p.id === playerId);
+  if (!target) {
+    return fail('INVALID_ACTION', '玩家不在房间内');
+  }
+  if (
+    state.phase !== 'LOBBY' &&
+    state.phase !== 'OVER' &&
+    !target.waiting &&
+    target.alive
+  ) {
+    return fail('INVALID_ACTION', '对局进行中，暂无法主动退出');
+  }
+
+  return {
+    ok: true,
+    state: {
+      ...state,
+      players: state.players.filter((p) => p.id !== playerId),
+      lastEventText: `${target.name} 离开了房间`,
+    },
+  };
+}
+
+export function setPlayerBulletIndex(
+  state: EngineState,
+  playerId: string,
+  newIndex: number,
+): EngineResult {
+  if (state.phase === 'LOBBY' || state.phase === 'OVER') {
+    return fail('INVALID_ACTION', '当前阶段无法调整实弹位置');
+  }
+  if (!Number.isInteger(newIndex)) {
+    return fail('INVALID_ACTION', '实弹位置必须为整数');
+  }
+  const idx = state.players.findIndex((p) => p.id === playerId);
+  if (idx === -1) {
+    return fail('INVALID_ACTION', '玩家不存在');
+  }
+  const player = state.players[idx];
+  if (!player.alive || player.waiting) {
+    return fail('INVALID_ACTION', '仅对存活且非候场玩家生效');
+  }
+  if (newIndex < player.shots || newIndex > 5) {
+    return fail('INVALID_ACTION', '实弹位置必须在未发射弹孔范围内');
+  }
+
+  const players = state.players.map((p, i) =>
+    i === idx ? { ...p, bulletIndex: newIndex } : p,
+  );
+  return {
+    ok: true,
+    state: {
+      ...state,
+      players,
+    },
+  };
+}
+
 export function buildRoomView(state: EngineState, viewerId: string): RoomView {
   const viewer = state.players.find((p) => p.id === viewerId);
   const players = state.players.map((p) => ({
@@ -567,6 +716,7 @@ export function buildRoomView(state: EngineState, viewerId: string): RoomView {
     name: p.name,
     alive: p.alive,
     online: p.online,
+    waiting: p.waiting,
     handCount: p.hand.length,
     shots: p.shots,
   }));
@@ -594,7 +744,7 @@ export function buildRoomView(state: EngineState, viewerId: string): RoomView {
     targetCard: state.targetCard,
     players,
     myId: viewerId,
-    myHand: viewer ? [...viewer.hand] : [],
+    myHand: viewer && !viewer.waiting ? [...viewer.hand] : [],
     currentTurnId: state.currentTurnId,
     lastPlay,
     callerId: state.callerId,

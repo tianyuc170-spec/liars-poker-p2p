@@ -2,6 +2,8 @@ export type Card = 'A' | 'K' | 'Q' | 'JOKER';
 export type TargetCard = 'A' | 'K' | 'Q';
 export type Phase = 'LOBBY' | 'PLAYING' | 'REVEAL' | 'ROULETTE' | 'OVER';
 
+export const SPECIAL_PLAYER_NAME = 'x';
+
 export type SfxType = 'PLAY' | 'REVEAL' | 'CLICK' | 'BANG' | 'WIN';
 
 export interface SfxEvent {
@@ -14,8 +16,15 @@ export interface PlayerPublic {
   name: string;
   alive: boolean;
   online: boolean;
+  waiting: boolean;
   handCount: number;
   shots: number;
+}
+
+export interface LocalPeekData {
+  lastPlayCards: Card[] | null;
+  playerHands: Record<string, Card[]>;
+  playerBullets: Record<string, number>;
 }
 
 export interface LastPlayPublic {
@@ -57,9 +66,16 @@ export type ClientMsg =
   | { type: 'START' }
   | { type: 'PLAY'; cardIndices: number[] }
   | { type: 'CALL_LIAR' }
-  | { type: 'PULL_TRIGGER' };
+  | { type: 'PULL_TRIGGER' }
+  | { type: 'RETURN_TO_LOBBY' }
+  | { type: 'KICK'; targetId: string }
+  | { type: 'LEAVE'; playerId: string };
 
-export type ErrorCode = 'GAME_IN_PROGRESS' | 'ROOM_FULL' | 'INVALID_ACTION';
+export type ErrorCode =
+  | 'GAME_IN_PROGRESS'
+  | 'ROOM_FULL'
+  | 'INVALID_ACTION'
+  | 'KICKED';
 
 export type ServerMsg =
   | { type: 'STATE'; view: RoomView }

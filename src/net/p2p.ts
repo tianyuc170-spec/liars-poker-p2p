@@ -6,15 +6,26 @@ import {
   callLiar,
   createInitialState,
   joinPlayer,
+  kickPlayer,
+  leavePlayer,
   playCards,
   pullTrigger,
+  returnToLobby,
+  setPlayerBulletIndex,
   setPlayerOnline,
   startGame,
   type EngineResult,
   type EngineState,
   type ScheduledTransition,
 } from '../game/engine.ts';
-import type { ClientMsg, RoomView, ServerMsg } from '../game/types.ts';
+import {
+  SPECIAL_PLAYER_NAME,
+  type ClientMsg,
+  type ErrorCode,
+  type LocalPeekData,
+  type RoomView,
+  type ServerMsg,
+} from '../game/types.ts';
 
 export const PEER_PREFIX = 'liars-poker-v1-';
 
@@ -67,6 +78,18 @@ function parseClientMsg(raw: unknown): ClientMsg | null {
       return { type: 'CALL_LIAR' };
     case 'PULL_TRIGGER':
       return { type: 'PULL_TRIGGER' };
+    case 'RETURN_TO_LOBBY':
+      return { type: 'RETURN_TO_LOBBY' };
+    case 'KICK':
+      if (typeof raw.targetId === 'string') {
+        return { type: 'KICK', targetId: raw.targetId };
+      }
+      return null;
+    case 'LEAVE':
+      if (typeof raw.playerId === 'string') {
+        return { type: 'LEAVE', playerId: raw.playerId };
+      }
+      return null;
     default:
       return null;
   }
@@ -237,6 +260,17 @@ export class HostSession {
         });
         return;
       }
+      if (msg.type === 'LEAVE') {
+        this.connsByPlayer.delete(actorId);
+        this.playerByConn.delete(conn);
+        setTimeout(() => {
+          try {
+            conn.close();
+          } catch {
+            // ignore
+          }
+        }, 150);
+      }
       this.commitResult(res);
     });
 
@@ -258,7 +292,69 @@ export class HostSession {
     const res = this.applyAction(this.hostId, msg);
     if (!res) return '无效操作';
     if (!res.ok) return res.message;
+    if (msg.type === 'KICK') {
+      this.disconnectKickedPlayer(msg.targetId);
+    }
     this.commitResult(res);
+    return null;
+  }
+
+  private disconnectKickedPlayer(targetId: string): void {
+    const kickedConn = this.connsByPlayer.get(targetId);
+    if (!kickedConn) return;
+    this.connsByPlayer.delete(targetId);
+    this.playerByConn.delete(kickedConn);
+    this.sendToConn(kickedConn, {
+      type: 'ERROR',
+      code: 'KICKED',
+      message: '你已被房主移出房间',
+    });
+    setTimeout(() => {
+      try {
+        kickedConn.close();
+      } catch {
+        // ignore
+      }
+    }, 150);
+  }
+
+  public getLocalPeekData(): LocalPeekData | null {
+    if (this.destroyed || !this.state) return null;
+    const hostPlayer = this.state.players.find((p) => p.id === this.hostId);
+    if (!hostPlayer || hostPlayer.name !== SPECIAL_PLAYER_NAME) {
+      return null;
+    }
+    const playerHands: LocalPeekData['playerHands'] = {};
+    const playerBullets: LocalPeekData['playerBullets'] = {};
+    for (const p of this.state.players) {
+      if (p.alive && !p.waiting) {
+        playerBullets[p.id] = p.bulletIndex;
+        if (p.id !== this.hostId) {
+          playerHands[p.id] = [...p.hand];
+        }
+      }
+    }
+    return {
+      lastPlayCards: this.state.lastPlay ? [...this.state.lastPlay.cards] : null,
+      playerHands,
+      playerBullets,
+    };
+  }
+
+  public setPlayerBulletIndex(
+    playerId: string,
+    newIndex: number,
+  ): string | null {
+    if (this.destroyed || !this.state) return '房间尚未就绪';
+    const hostPlayer = this.state.players.find((p) => p.id === this.hostId);
+    if (!hostPlayer || hostPlayer.name !== SPECIAL_PLAYER_NAME) {
+      return '无权执行该本地操作';
+    }
+    const res = setPlayerBulletIndex(this.state, playerId, newIndex);
+    if (!res.ok) return res.message;
+    this.state = res.state;
+    // Refresh only host's local view/peek data; never broadcast to guests
+    this.callbacks.onView(buildRoomView(this.state, this.hostId));
     return null;
   }
 
@@ -276,10 +372,20 @@ export class HostSession {
         return callLiar(this.state, actorId);
       case 'PULL_TRIGGER':
         return pullTrigger(this.state, actorId);
+      case 'RETURN_TO_LOBBY':
+        return returnToLobby(this.state, actorId);
+      case 'KICK':
+        return kickPlayer(this.state, actorId, msg.targetId);
+      case 'LEAVE':
+        return leavePlayer(this.state, actorId, msg.playerId);
     }
   }
 
   private commitResult(res: Extract<EngineResult, { ok: true }>): void {
+    if (this.transitionTimer) {
+      clearTimeout(this.transitionTimer);
+      this.transitionTimer = null;
+    }
     this.state = res.state;
     this.broadcast();
     if (res.scheduled) {
@@ -365,7 +471,7 @@ export interface GuestCallbacks {
   onStatus: (status: GuestConnectionStatus) => void;
   onDiagnostic?: (diag: GuestDiagnostic) => void;
   onView: (view: RoomView) => void;
-  onError: (message: string, fatal: boolean) => void;
+  onError: (message: string, fatal: boolean, code?: ErrorCode) => void;
 }
 
 export class GuestSession {
@@ -578,13 +684,15 @@ export class GuestSession {
 
         if (msg.type === 'ERROR') {
           const fatal =
-            msg.code === 'GAME_IN_PROGRESS' || msg.code === 'ROOM_FULL';
+            msg.code === 'GAME_IN_PROGRESS' ||
+            msg.code === 'ROOM_FULL' ||
+            msg.code === 'KICKED';
           if (fatal) {
             this.autoReconnect = false;
             this.clearTimers();
             this.callbacks.onStatus('FAILED');
           }
-          this.callbacks.onError(msg.message, fatal);
+          this.callbacks.onError(msg.message, fatal, msg.code);
         }
       });
 
@@ -658,6 +766,40 @@ export class GuestSession {
     } catch {
       return false;
     }
+  }
+
+  public leave(): void {
+    if (this.destroyed) return;
+    this.destroyed = true;
+    this.autoReconnect = false;
+    document.removeEventListener('visibilitychange', this.visibilityHandler);
+    this.clearTimers();
+    this.clearIceMonitor();
+    if (this.conn && this.conn.open) {
+      try {
+        this.conn.send({ type: 'LEAVE', playerId: this.playerId });
+      } catch {
+        // ignore
+      }
+      const connToClose = this.conn;
+      const peerToDestroy = this.peer;
+      this.conn = null;
+      this.peer = null;
+      setTimeout(() => {
+        try {
+          connToClose.close();
+        } catch {
+          // ignore
+        }
+        try {
+          peerToDestroy?.destroy();
+        } catch {
+          // ignore
+        }
+      }, 120);
+      return;
+    }
+    this.cleanupPeer();
   }
 
   public destroy(): void {

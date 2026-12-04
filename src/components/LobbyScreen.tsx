@@ -7,6 +7,7 @@ interface LobbyScreenProps {
   isRelayRoom: boolean;
   inviteUrl: string;
   onStartGame: () => void;
+  onKick: (targetId: string) => void;
   onLeave: () => void;
   errorText: string | null;
 }
@@ -17,6 +18,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
   isRelayRoom,
   inviteUrl,
   onStartGame,
+  onKick,
   onLeave,
   errorText,
 }) => {
@@ -105,6 +107,16 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                 >
                   {p.online ? '在线' : '掉线'}
                 </span>
+                {isHost && p.id !== view.myId && (
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-xs btn-kick"
+                    data-testid={`kick-btn-${p.id}`}
+                    onClick={() => onKick(p.id)}
+                  >
+                    移出
+                  </button>
+                )}
               </div>
             );
           })}

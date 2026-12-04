@@ -3,7 +3,11 @@ import { soundManager } from './audio.ts';
 import { GameTable } from './components/GameTable.tsx';
 import { HomeScreen } from './components/HomeScreen.tsx';
 import { LobbyScreen } from './components/LobbyScreen.tsx';
-import type { RoomView } from './game/types.ts';
+import {
+  SPECIAL_PLAYER_NAME,
+  type LocalPeekData,
+  type RoomView,
+} from './game/types.ts';
 import { useWakeLock } from './hooks/useWakeLock.ts';
 import {
   buildInviteUrl,
@@ -65,6 +69,8 @@ export const App: React.FC = () => {
   const [canRetry, setCanRetry] = useState(false);
   const [muted, setMuted] = useState<boolean>(() => soundManager.isMuted());
   const [bangFx, setBangFx] = useState(false);
+  const [localPeek, setLocalPeek] = useState<LocalPeekData | null>(null);
+  const [peekEnabled, setPeekEnabled] = useState<boolean>(false);
 
   const hostRef = useRef<HostSession | null>(null);
   const guestRef = useRef<GuestSession | null>(null);
@@ -183,6 +189,8 @@ export const App: React.FC = () => {
     setErrorText(null);
     setCanRetry(false);
     setGuestDiag(null);
+    setLocalPeek(null);
+    setPeekEnabled(false);
     setBusyText('CREATING');
     setRole('host');
 
@@ -193,10 +201,15 @@ export const App: React.FC = () => {
         onReady: (roomCode, initialView) => {
           setBusyText(null);
           setView(initialView);
+          setLocalPeek(hostRef.current?.getLocalPeekData() ?? null);
           syncRoomQueryParam(roomCode, !isRelayMode);
         },
         onView: (nextView) => {
           setView(nextView);
+          setLocalPeek(hostRef.current?.getLocalPeekData() ?? null);
+          if (nextView.phase === 'LOBBY') {
+            setPeekEnabled(false);
+          }
         },
         onError: (msg) => {
           setBusyText(null);
@@ -229,6 +242,8 @@ export const App: React.FC = () => {
       setIsRelayRoom(isCrossNet);
       setErrorText(null);
       setCanRetry(false);
+      setLocalPeek(null);
+      setPeekEnabled(false);
       setGuestDiag({ stage: '正在连接信令服务器…', iceState: 'new' });
       setBusyText('JOINING');
       setRole('guest');
@@ -255,12 +270,22 @@ export const App: React.FC = () => {
           onView: (nextView) => {
             setView(nextView);
           },
-          onError: (msg, fatal) => {
+          onError: (msg, fatal, errCode) => {
             setBusyText(null);
             setErrorText(msg);
             setCanRetry(!fatal);
             if (fatal) {
               clearGuestSessionRoom(playerId);
+            }
+            if (errCode === 'KICKED') {
+              guestRef.current?.destroy();
+              guestRef.current = null;
+              clearUrlLanFlag();
+              syncRoomQueryParam(null);
+              setRole('none');
+              setView(null);
+              setIsRelayRoom(false);
+              setGuestDiag(null);
             }
           },
         },
@@ -313,12 +338,18 @@ export const App: React.FC = () => {
   };
 
   const handleLeave = () => {
+    if (role === 'guest' && guestRef.current) {
+      guestRef.current.leave();
+      guestRef.current = null;
+    }
     teardownSessions();
     clearGuestSessionRoom(playerId);
     clearUrlLanFlag();
     syncRoomQueryParam(null);
     setRole('none');
     setView(null);
+    setLocalPeek(null);
+    setPeekEnabled(false);
     setIsRelayRoom(false);
     setBusyText(null);
     setGuestDiag(null);
@@ -331,7 +362,9 @@ export const App: React.FC = () => {
       | { type: 'START' }
       | { type: 'PLAY'; cardIndices: number[] }
       | { type: 'CALL_LIAR' }
-      | { type: 'PULL_TRIGGER' },
+      | { type: 'PULL_TRIGGER' }
+      | { type: 'RETURN_TO_LOBBY' }
+      | { type: 'KICK'; targetId: string },
   ) => {
     soundManager.unlock();
     setErrorText(null);
@@ -346,6 +379,12 @@ export const App: React.FC = () => {
     }
   };
 
+  const handleSetBulletIndex = (targetPlayerId: string, newIndex: number) => {
+    if (role !== 'host' || !hostRef.current) return;
+    const err = hostRef.current.setPlayerBulletIndex(targetPlayerId, newIndex);
+    if (err) setErrorText(err);
+  };
+
   const toggleMute = () => {
     soundManager.unlock();
     const next = !muted;
@@ -357,6 +396,13 @@ export const App: React.FC = () => {
     ? buildInviteUrl(view.roomCode, !isRelayRoom)
     : '';
 
+  const meInView = view?.players.find((p) => p.id === view.myId);
+  const canShowPeekToggle =
+    role === 'host' &&
+    Boolean(view && view.phase !== 'LOBBY') &&
+    meInView?.name === SPECIAL_PLAYER_NAME &&
+    localPeek !== null;
+
   return (
     <div className={`app-viewport ${bangFx ? 'bang-shake' : ''}`}>
       {bangFx && <div className="bang-flash" />}
@@ -367,6 +413,15 @@ export const App: React.FC = () => {
           <span className="host-guard-tip">
             你是房主，对局中请勿刷新或切后台
           </span>
+        )}
+        {canShowPeekToggle && (
+          <button
+            type="button"
+            className={`peek-dot-btn ${peekEnabled ? 'active' : ''}`}
+            aria-label="辅助显示开关"
+            data-testid="peek-toggle"
+            onClick={() => setPeekEnabled((prev) => !prev)}
+          />
         )}
         <button
           type="button"
@@ -413,6 +468,7 @@ export const App: React.FC = () => {
           isRelayRoom={isRelayRoom}
           inviteUrl={lobbyInviteUrl}
           onStartGame={() => dispatchAction({ type: 'START' })}
+          onKick={(targetId) => dispatchAction({ type: 'KICK', targetId })}
           onLeave={handleLeave}
           errorText={errorText}
         />
@@ -422,12 +478,15 @@ export const App: React.FC = () => {
           isHost={role === 'host'}
           reconnecting={role === 'guest' && guestStatus === 'RECONNECTING'}
           errorText={errorText}
+          peekData={canShowPeekToggle && peekEnabled ? localPeek : null}
           onPlayCards={(indices) =>
             dispatchAction({ type: 'PLAY', cardIndices: indices })
           }
           onCallLiar={() => dispatchAction({ type: 'CALL_LIAR' })}
           onPullTrigger={() => dispatchAction({ type: 'PULL_TRIGGER' })}
           onRematch={() => dispatchAction({ type: 'START' })}
+          onReturnToLobby={() => dispatchAction({ type: 'RETURN_TO_LOBBY' })}
+          onSetBulletIndex={handleSetBulletIndex}
           onLeave={handleLeave}
         />
       )}
